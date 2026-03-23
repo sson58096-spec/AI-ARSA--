@@ -1,0 +1,202 @@
+import json
+import asyncio
+from fastapi import FastAPI, WebSocket, Request
+from fastapi.responses import HTMLResponse
+
+app = FastAPI()
+
+# ------------------------
+# In-memory database
+# ------------------------
+USERS = {
+    "user@example.com": {
+        "password": "1234",
+        "api_keys": {},
+        "history": []
+    }
+}
+
+CURRENT_USER = "user@example.com"
+
+# ------------------------
+# Dummy AI APIs (replace with real)
+# ------------------------
+def call_openai(prompt):
+    return f"OpenAI says: {prompt}"
+
+def call_deepseek(prompt):
+    return f"DeepSeek says: {prompt}"
+
+def call_gemini(prompt):
+    return f"Gemini says: {prompt}"
+
+# ------------------------
+# Merge responses
+# ------------------------
+def merge_responses(responses):
+    return "\n".join(responses)
+
+# ------------------------
+# Thinking Mode
+# ------------------------
+def thinking_mode(prompt):
+    steps = [
+        "Understanding question",
+        "Breaking into parts",
+        "Generating answer"
+    ]
+    return f"Thinking Steps:\n- " + "\n- ".join(steps)
+
+# ------------------------
+# Deep Research Mode
+# ------------------------
+def deep_research(prompt):
+    results = [
+        call_openai(prompt),
+        call_deepseek(prompt),
+        call_gemini(prompt)
+    ]
+    return "Research Result:\n" + merge_responses(results)
+
+# ------------------------
+# Main Chat API
+# ------------------------
+@app.post("/chat")
+async def chat(request: Request):
+    data = await request.json()
+    prompt = data.get("prompt")
+    mode = data.get("mode")
+
+    if mode == "research":
+        response = deep_research(prompt)
+    elif mode == "thinking":
+        response = thinking_mode(prompt)
+    else:
+        responses = [
+            call_openai(prompt),
+            call_deepseek(prompt)
+        ]
+        response = merge_responses(responses)
+
+    USERS[CURRENT_USER]["history"].append({"q": prompt, "a": response})
+
+    return {"response": response}
+
+# ------------------------
+# Save API Keys
+# ------------------------
+@app.post("/save_keys")
+async def save_keys(request: Request):
+    data = await request.json()
+    USERS[CURRENT_USER]["api_keys"] = data
+    return {"status": "saved"}
+
+# ------------------------
+# Profile
+# ------------------------
+@app.get("/profile")
+def profile():
+    user = USERS[CURRENT_USER]
+    return {
+        "email": CURRENT_USER,
+        "history_count": len(user["history"]),
+        "keys": list(user["api_keys"].keys())
+    }
+
+# ------------------------
+# Live Talk (WebSocket)
+# ------------------------
+@app.websocket("/live")
+async def live(ws: WebSocket):
+    await ws.accept()
+    while True:
+        msg = await ws.receive_text()
+        reply = f"AI: {msg}"
+        await ws.send_text(reply)
+
+# ------------------------
+# Frontend UI (Single Page)
+# ------------------------
+@app.get("/")
+def home():
+    return HTMLResponse("""
+    <html>
+    <head>
+        <title>AI Super App</title>
+    </head>
+    <body style="background:black;color:white;font-family:sans-serif;">
+        <h1>🚀 AI Super App</h1>
+
+        <h3>Chat</h3>
+        <input id="prompt" placeholder="Ask anything"/>
+        <select id="mode">
+            <option value="normal">Normal</option>
+            <option value="thinking">Thinking</option>
+            <option value="research">Research</option>
+        </select>
+        <button onclick="send()">Send</button>
+
+        <pre id="output"></pre>
+
+        <h3>API Keys</h3>
+        <input id="openai" placeholder="OpenAI Key"/>
+        <input id="deepseek" placeholder="DeepSeek Key"/>
+        <button onclick="saveKeys()">Save Keys</button>
+
+        <h3>Profile</h3>
+        <button onclick="loadProfile()">Load Profile</button>
+        <pre id="profile"></pre>
+
+        <h3>Live Talk</h3>
+        <input id="liveInput" placeholder="Say something"/>
+        <button onclick="sendLive()">Talk</button>
+        <pre id="liveOutput"></pre>
+
+        <script>
+        async function send() {
+            const prompt = document.getElementById("prompt").value;
+            const mode = document.getElementById("mode").value;
+
+            const res = await fetch("/chat", {
+                method: "POST",
+                headers: {"Content-Type":"application/json"},
+                body: JSON.stringify({prompt, mode})
+            });
+
+            const data = await res.json();
+            document.getElementById("output").innerText = data.response;
+        }
+
+        async function saveKeys() {
+            const openai = document.getElementById("openai").value;
+            const deepseek = document.getElementById("deepseek").value;
+
+            await fetch("/save_keys", {
+                method: "POST",
+                headers: {"Content-Type":"application/json"},
+                body: JSON.stringify({openai, deepseek})
+            });
+
+            alert("Saved!");
+        }
+
+        async function loadProfile() {
+            const res = await fetch("/profile");
+            const data = await res.json();
+            document.getElementById("profile").innerText = JSON.stringify(data, null, 2);
+        }
+
+        let ws = new WebSocket("ws://" + location.host + "/live");
+
+        function sendLive() {
+            let msg = document.getElementById("liveInput").value;
+            ws.send(msg);
+        }
+
+        ws.onmessage = (event) => {
+            document.getElementById("liveOutput").innerText += event.data + "\\n";
+        };
+        </script>
+    </body>
+    </html>
+    """)
